@@ -1,0 +1,190 @@
+// Prisma schema untuk aplikasi Kalkulator HPP & Rekomendasi Harga Jual
+// Brand baju / clothing line pribadi
+//
+// Stack: Supabase (PostgreSQL) + Prisma ORM
+//
+// Prisma 7 membaca DATABASE_URL dan DIRECT_URL dari prisma.config.ts.
+// Jangan menambahkan url/directUrl ke datasource di file ini.
+//
+// Setelah mengisi .env, jalankan:
+//   pnpm exec prisma validate
+//   pnpm exec prisma db push
+//   pnpm exec prisma generate
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  // URL koneksi dikonfigurasi di prisma.config.ts.
+  provider = "postgresql"
+}
+
+/// Satuan pembelian bahan baku
+enum MaterialUnit {
+  METER
+  YARD
+  KG
+  PCS
+  ROLL
+  LUSIN
+}
+
+/// Jenis jasa/vendor produksi
+enum ServiceType {
+  CMT // Cut, Make, Trim (jahit)
+  SABLON
+  BORDIR
+  FINISHING
+  WASHING
+  LAINNYA
+}
+
+/// Kategori packaging & aksesoris
+enum PackagingCategory {
+  LABEL
+  HANGTAG
+  ZIPLOCK
+  BOX
+  POLYBAG
+  STICKER
+  LAINNYA
+}
+
+/// ------------------------------------------------------------------
+/// MASTER DATA
+/// ------------------------------------------------------------------
+
+/// Master Bahan Baku (kain, benang, kancing, dll.)
+model Material {
+  id          String       @id @default(cuid())
+  name        String
+  unit        MaterialUnit @default(METER)
+  latestPrice Decimal      @db.Decimal(14, 2) // harga beli terbaru per satuan
+  supplier    String?
+  note        String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  productMaterials ProductMaterial[]
+
+  @@index([name])
+  @@map("materials")
+}
+
+/// Master Vendor / Jasa produksi (CMT, sablon, bordir, finishing) per pcs
+model Service {
+  id         String      @id @default(cuid())
+  name       String
+  type       ServiceType @default(CMT)
+  vendorName String?
+  costPerPcs Decimal     @db.Decimal(14, 2) // biaya per 1 pcs baju
+  note       String?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  productServices ProductService[]
+
+  @@index([type])
+  @@map("services")
+}
+
+/// Master Packaging & Aksesoris (label, hangtag, ziplock, box, dll.)
+model Packaging {
+  id        String            @id @default(cuid())
+  name      String
+  category  PackagingCategory @default(LAINNYA)
+  price     Decimal           @db.Decimal(14, 2) // harga per unit
+  note      String?
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  productPackagings ProductPackaging[]
+
+  @@index([category])
+  @@map("packagings")
+}
+
+/// ------------------------------------------------------------------
+/// PRODUK & BILL OF MATERIALS (BOM / RESEP)
+/// ------------------------------------------------------------------
+
+/// Produk baju beserta resep (BOM) dan konfigurasi harga jualnya
+model Product {
+  id        String  @id @default(cuid())
+  name      String // contoh: "Kaos Oversize Vol. 1"
+  sku       String? @unique
+  category  String? // contoh: Kaos, Kemeja, Hoodie
+  imageUrl  String?
+  note      String?
+
+  // Konfigurasi rekomendasi harga jual (disimpan per produk)
+  targetMargin          Decimal @default(60) @db.Decimal(6, 2) // % margin target (retail)
+  operationalCostPct    Decimal @default(10) @db.Decimal(6, 2) // % biaya operasional/marketing
+  marketplaceFeePct     Decimal @default(5) @db.Decimal(6, 2)  // % komisi marketplace
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  materials  ProductMaterial[]
+  services   ProductService[]
+  packagings ProductPackaging[]
+
+  @@index([name])
+  @@map("products")
+}
+
+/// Baris resep: bahan baku yang dipakai per 1 pcs produk
+model ProductMaterial {
+  id              String   @id @default(cuid())
+  productId       String
+  materialId      String?
+  quantity        Decimal  @db.Decimal(12, 4) // jumlah satuan per 1 pcs
+  wastePercentage Decimal  @default(5) @db.Decimal(6, 2)
+  customName      String?
+  customPrice     Decimal? @db.Decimal(14, 2)
+  customDetail    String?
+
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  material Material? @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@unique([productId, materialId])
+  @@index([productId])
+  @@map("product_materials")
+}
+
+/// Baris resep: jasa/vendor yang dipakai per 1 pcs produk
+model ProductService {
+  id           String   @id @default(cuid())
+  productId    String
+  serviceId    String?
+  quantity     Decimal  @default(1) @db.Decimal(12, 4)
+  customName   String?
+  customPrice  Decimal? @db.Decimal(14, 2)
+  customDetail String?
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  service Service? @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@unique([productId, serviceId])
+  @@index([productId])
+  @@map("product_services")
+}
+
+/// Baris resep: packaging/aksesoris yang dipakai per 1 pcs produk
+model ProductPackaging {
+  id           String   @id @default(cuid())
+  productId    String
+  packagingId  String?
+  quantity     Decimal  @default(1) @db.Decimal(12, 4)
+  customName   String?
+  customPrice  Decimal? @db.Decimal(14, 2)
+  customDetail String?
+
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  packaging Packaging? @relation(fields: [packagingId], references: [id], onDelete: Restrict)
+
+  @@unique([productId, packagingId])
+  @@index([productId])
+  @@map("product_packagings")
+}
